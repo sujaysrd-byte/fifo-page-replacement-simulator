@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FIFO page replacement simulator</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='9' width='14' height='14' rx='4.5' fill='%23d8432e'/%3E%3Crect x='17' y='9' width='14' height='14' rx='4.5' fill='%231f5fe8'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <svg class="scene" aria-hidden="true" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+    <defs>
+      <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#b9d8fb"/><stop offset=".55" stop-color="#dfe6fb"/><stop offset="1" stop-color="#ffdccb"/>
+      </linearGradient>
+      <linearGradient id="rib1" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#1f5fe8"/><stop offset=".5" stop-color="#58b4ff"/><stop offset="1" stop-color="#cfe9ff"/>
+      </linearGradient>
+      <linearGradient id="rib2" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#ffe0cf"/><stop offset=".5" stop-color="#ff9a76"/><stop offset="1" stop-color="#f0573c"/>
+      </linearGradient>
+      <linearGradient id="rib3" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#b9a4f2"/>
+      </linearGradient>
+    </defs>
+    <rect width="1600" height="1000" fill="url(#sky)"/>
+    <path fill="url(#rib3)" opacity=".75" d="M-50 520C300 300 620 760 980 560S1450 180 1700 260V520C1400 430 1260 760 960 800S300 560 -50 800Z"/>
+    <path fill="url(#rib1)" opacity=".85" d="M-50 130C260 20 420 330 760 250S1280 -60 1700 60V170C1300 70 1100 360 760 390S240 190 -50 330Z"/>
+    <path fill="url(#rib2)" opacity=".85" d="M-50 1010C320 820 640 1010 980 860S1440 560 1700 620V800C1460 720 1300 960 1000 1010Z"/>
+  </svg>
+
+  <!-- Bends what is behind the lens rim. lens.js draws the map; red, green and
+       blue bend by slightly different amounts, which gives the colour fringe. -->
+  <svg class="filters" aria-hidden="true">
+    <filter id="lens-bend" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
+      <feImage id="lens-map" x="0" y="0" width="68" height="76" preserveAspectRatio="none" result="map"/>
+      <feDisplacementMap in="SourceGraphic" in2="map" scale="39" xChannelSelector="R" yChannelSelector="G"/>
+      <feColorMatrix values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="r"/>
+      <feDisplacementMap in="SourceGraphic" in2="map" scale="34" xChannelSelector="R" yChannelSelector="G"/>
+      <feColorMatrix values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="g"/>
+      <feDisplacementMap in="SourceGraphic" in2="map" scale="29" xChannelSelector="R" yChannelSelector="G"/>
+      <feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="b"/>
+      <feBlend in="r" in2="g" mode="screen" result="rg"/>
+      <feBlend in="rg" in2="b" mode="screen"/>
+    </filter>
+  </svg>
+
+  <header class="glass topbar">
+    <h1>FIFO page replacement</h1>
+    <form id="form" novalidate>
+      <label for="refs">Page requests</label>
+      <div class="field">
+        <input id="refs" type="text" autocomplete="off" spellcheck="false" aria-describedby="error">
+        <button type="submit">Load</button>
+      </div>
+    </form>
+    <label class="example"><span>Example</span><select id="example" aria-label="Example"></select></label>
+    <div class="stepper" role="group" aria-labelledby="frames-label">
+      <span id="frames-label">Frames</span>
+      <button type="button" id="fewer" aria-label="Fewer frames"><svg viewBox="0 0 20 20"><path d="M5 10h10"/></svg></button>
+      <output id="frame-count">3</output>
+      <button type="button" id="more" aria-label="More frames"><svg viewBox="0 0 20 20"><path d="M5 10h10M10 5v10"/></svg></button>
+    </div>
+    <p class="error" id="error" role="alert"></p>
+  </header>
+
+  <main>
+    <section class="glass strip" aria-label="Page requests in order">
+      <div class="strip-scroll" id="strip-scroll">
+        <div class="strip-track" id="strip-track">
+          <div class="lens" id="lens" aria-hidden="true"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="glass memory" aria-label="Memory and queue">
+      <div class="caption">
+        <span class="verdict" id="verdict" data-kind="idle"></span>
+        <p id="caption" aria-live="polite"></p>
+      </div>
+      <h2>Memory</h2>
+      <div class="lanes">
+        <div class="wells" id="wells"></div>
+        <div class="tiles" id="frame-tiles"></div>
+      </div>
+      <h2>Queue</h2>
+      <div class="lanes tube">
+        <div class="tiles" id="queue-tiles"></div>
+      </div>
+      <div class="ends"><span>Oldest, next out</span><span>Newest, just in</span></div>
+    </section>
+
+    <aside class="glass score" aria-label="Results">
+      <dl>
+        <div><dt>Page faults</dt><dd id="faults">0</dd></div>
+        <div><dt>Hits</dt><dd id="hits">0</dd></div>
+        <div><dt>Fault rate</dt><dd id="rate">0%</dd></div>
+      </dl>
+      <h2 id="chart-title">Total faults by number of frames</h2>
+      <div class="bars" id="bars" role="group" aria-labelledby="chart-title"></div>
+      <p class="anomaly" id="anomaly"></p>
+    </aside>
+
+    <section class="glass trace" aria-label="Memory after each request">
+      <div class="trace-scroll" id="trace-scroll" tabindex="0" role="region" aria-label="History table">
+        <table id="trace"></table>
+      </div>
+    </section>
+  </main>
+
+  <div class="glass dock" role="group" aria-label="Playback">
+    <button type="button" id="restart" aria-label="Restart" title="Restart (R)"><svg viewBox="0 0 24 24"><path d="M5 12a7 7 0 1 0 2.2-5.1M5 4v4h4"/></svg></button>
+    <button type="button" id="back" aria-label="Previous request" title="Previous (Left arrow)"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+    <button type="button" id="play" class="play" aria-label="Play" title="Play or pause (Space)">
+      <svg viewBox="0 0 24 24"><path class="icon-play" d="M8 5.5v13l11-6.5z"/><path class="icon-pause" d="M7 5.5h3.5v13H7zM13.5 5.5H17v13h-3.5z"/></svg>
+    </button>
+    <button type="button" id="next" aria-label="Next request" title="Next (Right arrow)"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+    <input type="range" id="scrub" min="0" value="0" aria-label="Request">
+    <output id="position"></output>
+    <select id="speed" aria-label="Speed">
+      <option value="0.5">0.5×</option>
+      <option value="1" selected>1×</option>
+      <option value="2">2×</option>
+      <option value="4">4×</option>
+    </select>
+  </div>
+
+  <script src="fifo.js"></script>
+  <script src="lens.js"></script>
+  <script src="view.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
